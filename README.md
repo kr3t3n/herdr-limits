@@ -3,8 +3,10 @@
 Shows how much of your **Claude**, **Codex** and **Grok** subscription limits you've used, at the right end of [herdr](https://herdr.dev)'s tab row:
 
 ```
-omarchy · Claude 5h 27% 7d 27% · Codex 7d 7% · Grok 7d 2%
+Claude 5h 28% 7d 27% · Codex 7% · Grok 2%
 ```
+
+or, with `--icons`, the agents' icons in place of their names. A provider that reports only one window shows just its percentage.
 
 One small Python script (standard library only), one systemd user service, and two lines of herdr config. No herdr plugin, no Claude Code statusLine hook, no sidebar changes.
 
@@ -19,7 +21,7 @@ One small Python script (standard library only), one systemd user service, and t
 | Codex | `codex app-server`, `account/rateLimits/read` (ChatGPT subscription) | Codex's own login in `~/.codex` |
 | Grok | `https://cli-chat-proxy.grok.com/v1/billing` (weekly or monthly credits) | `~/.grok/auth.json` |
 
-Percentages are **used**, not remaining. A provider you aren't logged in to is skipped. Tokens are only sent to that provider's own endpoint and are never written anywhere. If a check fails, the last good numbers stay up for 30 minutes.
+Percentages are **used**, not remaining. Codex and Grok usually report a single weekly window (Grok's can be monthly), so they show one number. A provider you aren't logged in to is skipped. Tokens are only sent to that provider's own endpoint and are never written anywhere. If a check fails, the last good numbers stay up for 30 minutes.
 
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` are respected. On [Omarchy](https://omarchy.org), the account picked with `omarchy agent account` is used.
 
@@ -51,6 +53,10 @@ tab_bar_right_separator = " · "
 ```
 
 and run `herdr server reload-config`.
+
+### Icons instead of names
+
+`herdr-limits --status --icons` uses the agent glyphs from [Omarchy](https://omarchy.org): Grok's comes from Omarchy's icon font, and Claude's and Codex's are two-cell glyphs (U+F8B0–F8B3) from a "Herdr App Icons" font that has to be installed and listed as a fallback in your terminal's font setting. Without those fonts you'll see empty boxes, so stick with the names.
 
 Put `tab_bar_position = "bottom"` under `[ui]` if you'd rather have the tab row, and the percentages, at the bottom.
 

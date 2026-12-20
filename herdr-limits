@@ -7,6 +7,7 @@ Fetches usage percentages from each provider with the CLI's own login into
   herdr-limits            fetch once, update the cache, print the result
   herdr-limits --watch    keep doing that every INTERVAL seconds (systemd unit)
   herdr-limits --status   print the cached line, e.g. "Claude 5h 26% 7d 27% · Codex 7d 7%"
+  herdr-limits --status --icons   same, with agent icon glyphs instead of names
 """
 import json, os, subprocess, sys, time, urllib.request
 from datetime import datetime, timezone
@@ -119,6 +120,9 @@ PROVIDERS = {"claude": claude, "codex": codex, "grok": grok}
 
 
 def fmt(windows):
+    # A single window needs no label: "7%" rather than "7d 7%".
+    if len(windows) == 1:
+        return f"{round(windows[0][1])}%"
     return " ".join(f"{label} {round(used)}%" for label, used, _ in windows)
 
 
@@ -148,10 +152,14 @@ def refresh():
 
 
 NAMES = {"claude": "Claude", "codex": "Codex", "grok": "Grok"}
+# --icons: the glyphs herdr-titles uses for tab names. Claude and Codex are two-cell
+# glyphs from its "Herdr App Icons" font; Grok is from Omarchy's icon font.
+ICONS = {"claude": "\uf8b0\uf8b1", "codex": "\uf8b2\uf8b3", "grok": "\ue904"}
 
 
-def status_line():
+def status_line(icons=False):
     """One line for herdr's tab_bar_right, read from the cache (no network)."""
+    labels = ICONS if icons else NAMES
     try:
         cached = json.loads(CACHE.read_text())
     except Exception:
@@ -160,13 +168,13 @@ def status_line():
     for name in PROVIDERS:
         c = cached.get(name)
         if c and time.time() - c["at"] < 1800 and c["windows"]:
-            parts.append(f"{NAMES[name]} {fmt(c['windows'])}")
+            parts.append(f"{labels[name]} {fmt(c['windows'])}")
     return " · ".join(parts)
 
 
 def main():
     if "--status" in sys.argv:
-        print(status_line())
+        print(status_line(icons="--icons" in sys.argv))
         return
     if "--watch" in sys.argv:
         while True:
