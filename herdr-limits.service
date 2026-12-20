@@ -1,0 +1,13 @@
+[Unit]
+Description=Claude/Codex/Grok usage limits for herdr's tab row
+
+[Service]
+ExecStart=%h/.local/bin/herdr-limits --watch
+Restart=on-failure
+RestartSec=30
+# The Codex check starts `codex app-server`, so codex must be on this PATH.
+# Add the directory your codex binary lives in if it's not one of these.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Show Claude / Codex / Grok subscription usage in herdr's tab row (top right).
+
+Fetches usage percentages from each provider with the CLI's own login into
+~/.cache/herdr-limits.json; `--status` prints that as one line for tab_bar_right.
+
+  herdr-limits            fetch once, update the cache, print the result
+  herdr-limits --watch    keep doing that every INTERVAL seconds (systemd unit)
+  herdr-limits --status   print the cached line, e.g. "Claude 5h 26% 7d 27% · Codex 7d 7%"
+"""
+import json, os, subprocess, sys, time, urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+INTERVAL = 120          # seconds between refreshes
+SOURCE = "herdr-limits"
+HOME = Path.home()
+CACHE = HOME / ".cache" / "herdr-limits.json"
+
+
+def home_for(provider, env, default):
+    # Respect omarchy agent-accounts: an explicit home, else the selected account.
+    if os.environ.get(env):
+        return Path(os.environ[env])
+    try:
+        out = subprocess.run(["omarchy-agent-account-home", provider],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        if out:
+            return Path(out)
+    except Exception:
+        pass
+    return HOME / default
+
+
+def http_json(url, headers):
+    req = urllib.request.Request(url, headers={"Accept": "application/json", **headers})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.load(r)
+
+
+def iso_to_unix(s):
+    try:
+        return int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp())
+    except Exception:
+        return None
+
+
+def claude():
+    creds = json.loads((home_for("claude", "CLAUDE_CONFIG_DIR", ".claude") / ".credentials.json").read_text())
+    token = creds["claudeAiOauth"]["accessToken"]
+    d = http_json("https://api.anthropic.com/api/oauth/usage",
+                  {"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20"})
+    out = []
+    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
+        w = d.get(key)
+        if w and w.get("utilization") is not None:
+            out.append((label, float(w["utilization"]), iso_to_unix(w.get("resets_at") or "")))
+    return out
+
+
+def codex():
+    env = dict(os.environ, CODEX_HOME=str(home_for("codex", "CODEX_HOME", ".codex")))
+    p = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, env=env, start_new_session=True)
+    try:
+        def send(msg):
+            p.stdin.write(json.dumps(msg) + "\n"); p.stdin.flush()
+
+        def wait(id_):
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                line = p.stdout.readline()
+                if not line:
+                    raise RuntimeError("codex app-server exited")
+                m = json.loads(line)
+                if m.get("id") == id_:
+                    if "error" in m:
+                        raise RuntimeError(m["error"])
+                    return m.get("result", {})
+            raise TimeoutError("codex app-server timeout")
+
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"clientInfo": {"name": SOURCE, "version": "1"}, "capabilities": {}}})
+        wait(1)
+        send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+        send({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}})
+        r = wait(2)
+    finally:
+        p.kill()
+        p.wait()
+    rl = r.get("rateLimits") or r.get("rate_limits") or {}
+    out = []
+    for key in ("primary", "secondary"):
+        w = rl.get(key)
+        if not w:
+            continue
+        mins = w.get("windowDurationMins") or w.get("window_minutes") or 0
+        label = "5h" if mins and mins <= 24 * 60 else ("7d" if mins <= 8 * 24 * 60 else "30d")
+        used = w.get("usedPercent", w.get("used_percent"))
+        if used is not None:
+            out.append((label, float(used), w.get("resetsAt") or w.get("resets_at")))
+    return sorted(out, key=lambda t: {"5h": 0, "7d": 1, "30d": 2}[t[0]])
+
+
+def grok():
+    auth = json.loads((home_for("grok", "GROK_HOME", ".grok") / "auth.json").read_text())
+    entry = next(v for k, v in auth.items() if k.startswith("https://auth.x.ai") and isinstance(v, dict) and v.get("key"))
+    headers = {"Authorization": f"Bearer {entry['key']}", "X-XAI-Token-Auth": "xai-grok-cli"}
+    if entry.get("user_id"):
+        headers["x-userid"] = entry["user_id"]
+    d = http_json("https://cli-chat-proxy.grok.com/v1/billing?format=credits", headers)
+    cfg = d["config"]
+    ptype = cfg["currentPeriod"].get("type", "")
+    label = "7d" if "WEEKLY" in ptype else "30d" if "MONTHLY" in ptype else "?"
+    return [(label, float(cfg.get("creditUsagePercent") or 0.0), iso_to_unix(cfg["currentPeriod"].get("end", "")))]
+
+
+PROVIDERS = {"claude": claude, "codex": codex, "grok": grok}
+
+
+def fmt(windows):
+    return " ".join(f"{label} {round(used)}%" for label, used, _ in windows)
+
+
+def refresh():
+    cached = {}
+    try:
+        cached = json.loads(CACHE.read_text())
+    except Exception:
+        pass
+    results, errors = {}, {}
+    for name, fn in PROVIDERS.items():
+        try:
+            results[name] = fn()
+        except FileNotFoundError:
+            continue  # not logged in to this CLI (or not installed): skip quietly
+        except Exception as e:
+            errors[name] = f"{type(e).__name__}: {e}"
+            # Keep showing the last good numbers for up to 30 minutes.
+            old = cached.get(name)
+            if old and time.time() - old["at"] < 1800:
+                results[name] = [tuple(w) for w in old["windows"]]
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    CACHE.write_text(json.dumps({n: {"at": now if n not in errors else cached.get(n, {}).get("at", now),
+                                     "windows": w} for n, w in results.items()}))
+    return results, errors
+
+
+NAMES = {"claude": "Claude", "codex": "Codex", "grok": "Grok"}
+
+
+def status_line():
+    """One line for herdr's tab_bar_right, read from the cache (no network)."""
+    try:
+        cached = json.loads(CACHE.read_text())
+    except Exception:
+        return ""
+    parts = []
+    for name in PROVIDERS:
+        c = cached.get(name)
+        if c and time.time() - c["at"] < 1800 and c["windows"]:
+            parts.append(f"{NAMES[name]} {fmt(c['windows'])}")
+    return " · ".join(parts)
+
+
+def main():
+    if "--status" in sys.argv:
+        print(status_line())
+        return
+    if "--watch" in sys.argv:
+        while True:
+            _, errors = refresh()
+            for n, e in errors.items():
+                print(f"{n}: {e}", file=sys.stderr, flush=True)
+            time.sleep(INTERVAL)
+    results, errors = refresh()
+    for name in PROVIDERS:
+        line = fmt(results[name]) if name in results else "—"
+        print(f"{name:7} {line}" + (f"   (error: {errors[name]})" if name in errors else ""))
+
+
+if __name__ == "__main__":
+    main()
