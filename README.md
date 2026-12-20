@@ -56,7 +56,7 @@ and run `herdr server reload-config`.
 
 ### Icons instead of names
 
-`herdr-limits --status --icons` uses the agent glyphs from [Omarchy](https://omarchy.org): Grok's comes from Omarchy's icon font, and Claude's and Codex's are two-cell glyphs (U+F8B0–F8B3) from a "Herdr App Icons" font that has to be installed and listed as a fallback in your terminal's font setting. Without those fonts you'll see empty boxes, so stick with the names.
+`herdr-limits --status --icons` shows the same agent glyphs that [herdr-titles](https://github.com/kr3t3n/herdr-titles) puts in tab names: two-cell icons from its locally built "Herdr App Icons" font. If herdr-titles is installed, the glyphs are read from its `~/.local/lib/herdr-titles/icons.json`, so the two always match. Without that font you'll see empty boxes, so stick with the names.
 
 Put `tab_bar_position = "bottom"` under `[ui]` if you'd rather have the tab row, and the percentages, at the bottom.
 

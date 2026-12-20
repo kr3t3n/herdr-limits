@@ -152,14 +152,23 @@ def refresh():
 
 
 NAMES = {"claude": "Claude", "codex": "Codex", "grok": "Grok"}
-# --icons: the glyphs herdr-titles uses for tab names. Claude and Codex are two-cell
-# glyphs from its "Herdr App Icons" font; Grok is from Omarchy's icon font.
-ICONS = {"claude": "\uf8b0\uf8b1", "codex": "\uf8b2\uf8b3", "grok": "\ue904"}
+# --icons: the same glyphs herdr-titles uses in tab names (two-cell glyphs from its
+# "Herdr App Icons" font). Read from its icons.json when installed so they stay in sync.
+ICONS = {"claude": "\ue959\ue95a", "codex": "\ue95b\ue95c", "grok": "\ue95d\ue95e"}
+ICONS_JSON = HOME / ".local" / "lib" / "herdr-titles" / "icons.json"
 
 
-def status_line(icons=False):
+def icons():
+    try:
+        found = json.loads(ICONS_JSON.read_text())
+        return {k: found.get(k) or v for k, v in ICONS.items()}
+    except Exception:
+        return ICONS
+
+
+def status_line(use_icons=False):
     """One line for herdr's tab_bar_right, read from the cache (no network)."""
-    labels = ICONS if icons else NAMES
+    labels = icons() if use_icons else NAMES
     try:
         cached = json.loads(CACHE.read_text())
     except Exception:
@@ -174,7 +183,7 @@ def status_line(icons=False):
 
 def main():
     if "--status" in sys.argv:
-        print(status_line(icons="--icons" in sys.argv))
+        print(status_line(use_icons="--icons" in sys.argv))
         return
     if "--watch" in sys.argv:
         while True:
